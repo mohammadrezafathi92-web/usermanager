@@ -625,13 +625,15 @@ def list_packages(
             p for p in pkgs
             if p.seller_visible or p.owner_admin_id == target.id
         ]
+    # Apply tenant display values to response objects, never attached ORM
+    # rows: a later commit in the same request would flush those changes.
+    out = []
     for p in pkgs:
+        item = schemas.PackageOut.model_validate(p)
         if p.id in seller_prices:
-            # In-memory only, on this freshly-queried (never committed)
-            # object - the customer's bot sees their reseller's price
-            # without Package.price itself ever changing for anyone else.
-            p.price = seller_prices[p.id]
-    return pkgs
+            item.price = seller_prices[p.id]
+        out.append(item)
+    return out
 
 
 @router.get("/payment-info", response_model=schemas.PanelSettingsOut)
@@ -652,9 +654,8 @@ def get_payment_info(
     their own dedicated bot with their own customers, who need to deposit
     into THAT reseller's card, not the superadmin's - so when owner_admin_id
     identifies a non-superadmin, their own_payment_* fields (models.
-    AdminUser, set via PUT /api/settings/my-payment) overlay the global
-    PanelSettings row IN-MEMORY (never committed - same trick as
-    list_packages's per-seller price overlay), one field at a time: any
+    AdminUser, set via PUT /api/settings/my-payment) overlay a response copy of the global
+    PanelSettings row, without modifying an attached database object, one field at a time: any
     field they haven't set themselves still falls back to the panel-wide
     default instead of showing the customer nothing. support_contact_text
     is overlaid the same way (own_support_contact_text, set via PUT
@@ -678,6 +679,7 @@ def get_payment_info(
     multi-card feature."""
     owner_admin_id = resolve_claimed_owner(db, principal, owner_admin_id, endpoint="get_payment_info")
     row = _get_or_create_settings(db)
+    out = schemas.PanelSettingsOut.model_validate(row)
     own_admin = None
     if owner_admin_id is not None:
         candidate = db.get(models.AdminUser, owner_admin_id)
@@ -699,17 +701,17 @@ def get_payment_info(
         # The instructions travel with the card for the same reason - the
         # main admin's «فقط کارت به کارت، بعد رسید بفرستید» printed under a
         # reseller's card number describes a process that is not theirs.
-        row.payment_card_number = own_admin.own_payment_card_number or ""
-        row.payment_card_holder = own_admin.own_payment_card_holder or ""
-        row.payment_instructions = own_admin.own_payment_instructions or ""
+        out.payment_card_number = own_admin.own_payment_card_number or ""
+        out.payment_card_holder = own_admin.own_payment_card_holder or ""
+        out.payment_instructions = own_admin.own_payment_instructions or ""
         # These two DO still fall back, deliberately. Top-up presets are
         # just suggested amounts, and a support contact that reaches
         # somebody beats one that reaches nobody - neither can misdirect a
         # payment.
         if own_admin.own_topup_presets:
-            row.topup_presets = own_admin.own_topup_presets
+            out.topup_presets = own_admin.own_topup_presets
         if own_admin.own_support_contact_text:
-            row.support_contact_text = own_admin.own_support_contact_text
+            out.support_contact_text = own_admin.own_support_contact_text
 
     if own_admin is not None:
         pool_owner_id = own_admin.id
@@ -721,7 +723,6 @@ def get_payment_info(
         pool_active_id = row.active_payment_card_id
     card = payment_cards.resolve_active_card(db, pool_owner_id, pool_mode or "manual", pool_active_id)
 
-    out = schemas.PanelSettingsOut.model_validate(row)
     if card:
         out.payment_card_number = card.card_number
         out.payment_card_holder = card.card_holder or ""

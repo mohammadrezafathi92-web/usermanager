@@ -61,7 +61,7 @@ function show() {
 }
 const tab = (key) => screen.getByRole("tab", { name: t(key) });
 
-beforeEach(() => { role = "superadmin"; failPanelSettings = false; window.location.hash = ""; memory.clear(); });
+beforeEach(() => { vi.clearAllMocks(); role = "superadmin"; failPanelSettings = false; window.location.hash = ""; memory.clear(); });
 afterEach(() => cleanup());
 
 describe("settings tabs", () => {
@@ -126,6 +126,36 @@ describe("payment and support", () => {
     expect(screen.getByRole("button", { name: t("settings.saveSupportText") }).disabled).toBe(true);
     expect(screen.getByRole("button", { name: t("settings.savePaymentInfo") }).disabled).toBe(true);
     expect(api.updatePanelSettings).not.toHaveBeenCalled();
+  });
+
+  it("saving card details does not resubmit a stale support contact", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(tab("settings.tabPayment"));
+    await screen.findAllByLabelText(t("settings.cardNumber"));
+    await user.click(screen.getByRole("button", { name: t("settings.savePaymentInfo") }));
+
+    await waitFor(() => expect(api.updatePanelSettings).toHaveBeenCalled());
+    const payload = api.updatePanelSettings.mock.calls.at(-1)[0];
+    expect(payload).toEqual({
+      payment_card_number: "6037",
+      payment_card_holder: "",
+      payment_instructions: "",
+      topup_presets: "",
+    });
+    expect(payload).not.toHaveProperty("support_contact_text");
+  });
+
+  it("saving support does not resubmit stale payment fields", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(tab("settings.tabPayment"));
+    await screen.findByLabelText(t("settings.supportText"));
+    await user.click(screen.getByRole("button", { name: t("settings.saveSupportText") }));
+
+    await waitFor(() => expect(api.updatePanelSettings).toHaveBeenCalled());
+    const payload = api.updatePanelSettings.mock.calls.at(-1)[0];
+    expect(payload).toEqual({ support_contact_text: "@support" });
   });
 });
 

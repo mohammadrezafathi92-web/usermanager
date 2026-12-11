@@ -100,6 +100,9 @@ class MikrotikClient:
                 password=self.password,
                 port=self.port,
                 timeout=self.timeout,
+                # librouteros defaults to ASCII; Persian peer/queue names
+                # otherwise fail locally before cleanup reaches RouterOS.
+                encoding="UTF-8",
             )
             if self.use_ssl:
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)

@@ -1,8 +1,10 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { login as apiLogin, fetchMe } from "../api/client.js";
 import { setDisplayOffset } from "../utils.js";
 
 const AuthContext = createContext(null);
+const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const LAST_ACTIVITY_KEY = "um_last_activity";
 
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem("um_token"));
@@ -40,6 +42,20 @@ export function AuthProvider({ children }) {
   // periodically below instead of only ever being fetched once at login.
   const [license, setLicense] = useState(null);
 
+  const logout = useCallback(() => {
+    localStorage.removeItem("um_token");
+    localStorage.removeItem(LAST_ACTIVITY_KEY);
+    setToken(null);
+    setAdminId(null);
+    setUsername(null);
+    setTelegramId(null);
+    setIsSuperadmin(false);
+    setRole("seller");
+    setPermissions([]);
+    setHasOwnBot(false);
+    setLicense(null);
+  }, []);
+
   const applyMe = (data) => {
     // Every date in the UI is rendered through utils.js's formatters, which
     // read this module-level offset. Setting it here means it is in place
@@ -72,11 +88,77 @@ export function AuthProvider({ children }) {
     fetchMe()
       .then((res) => applyMe(res.data))
       .catch(() => {
-        localStorage.removeItem("um_token");
-        setToken(null);
+        logout();
       })
       .finally(() => setLoading(false));
-  }, [token]);
+  }, [token, logout]);
+
+  // Idle timeout is shared across tabs: activity in any open panel tab
+  // keeps the current browser session alive, while an expired session logs
+  // every tab out. Background API polling deliberately does not count as
+  // user activity.
+  useEffect(() => {
+    if (!token) return;
+
+    const readLastActivity = () => {
+      const value = Number(localStorage.getItem(LAST_ACTIVITY_KEY));
+      return Number.isFinite(value) && value > 0 ? value : null;
+    };
+    if (readLastActivity() === null) {
+      localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
+    }
+
+    let lastWriteAt = 0;
+    const checkIdle = () => {
+      // Another tab may have replaced the token after a fresh login or
+      // account change. Follow that browser-wide session instead of deleting
+      // the newer token; only a missing token means the session was logged out.
+      const currentToken = localStorage.getItem("um_token");
+      if (!currentToken) {
+        logout();
+        return true;
+      }
+      if (currentToken !== token) {
+        setToken(currentToken);
+        return true;
+      }
+      const lastActivity = readLastActivity();
+      if (lastActivity === null || Date.now() - lastActivity >= IDLE_TIMEOUT_MS) {
+        logout();
+        return true;
+      }
+      return false;
+    };
+    if (checkIdle()) return;
+
+    const recordActivity = () => {
+      if (checkIdle()) return;
+      const now = Date.now();
+      if (now - lastWriteAt >= 5000) {
+        localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
+        lastWriteAt = now;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) recordActivity();
+    };
+    const activityEvents = ["pointerdown", "pointermove", "keydown", "input", "touchstart", "wheel", "scroll"];
+    for (const eventName of activityEvents) {
+      window.addEventListener(eventName, recordActivity, { passive: true });
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("storage", checkIdle);
+    const timer = window.setInterval(checkIdle, 5000);
+
+    return () => {
+      for (const eventName of activityEvents) {
+        window.removeEventListener(eventName, recordActivity);
+      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("storage", checkIdle);
+      window.clearInterval(timer);
+    };
+  }, [token, logout]);
 
   // Re-poll /me periodically so a licence lock applied WHILE this tab is
   // open is actually noticed - without this, an admin who logged in before
@@ -97,22 +179,11 @@ export function AuthProvider({ children }) {
 
   const login = async (u, p) => {
     const res = await apiLogin(u, p);
+    localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
     localStorage.setItem("um_token", res.data.access_token);
     setToken(res.data.access_token);
     const me = await fetchMe();
     applyMe(me.data);
-  };
-
-  const logout = () => {
-    localStorage.removeItem("um_token");
-    setToken(null);
-    setAdminId(null);
-    setUsername(null);
-    setIsSuperadmin(false);
-    setRole("seller");
-    setPermissions([]);
-    setHasOwnBot(false);
-    setLicense(null);
   };
 
   // A level-3 Seller running their own dedicated bot can advertise in their

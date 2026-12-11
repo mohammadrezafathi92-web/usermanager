@@ -500,12 +500,17 @@ export default function Settings() {
     }
   };
 
-  const submitPayment = async (e) => {
+  const submitPayment = async (e, fields) => {
     e.preventDefault();
     setSavingPayment(true);
     setPaymentMsg(null);
     try {
-      await updatePanelSettings(payment);
+      // These forms share `payment` state, but they save different parts of
+      // it. Sending the whole snapshot meant an old tab could silently put
+      // an outdated support contact back when someone only saved card data
+      // (or vice versa).
+      const payload = Object.fromEntries(fields.map((field) => [field, payment[field]]));
+      await updatePanelSettings(payload);
       setPaymentMsg({ type: "ok", text: t("settings.msgPaymentSaved") });
     } catch (err) {
       setPaymentMsg({ type: "err", text: err?.response?.data?.detail || t("settings.msgSaveError") });
@@ -1046,7 +1051,9 @@ export default function Settings() {
         <p className="text-xs text-gray-400 mb-4">
           {t("settings.paymentInfoHint")}
         </p>
-        <form onSubmit={submitPayment} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <form onSubmit={(e) => submitPayment(e, [
+          "payment_card_number", "payment_card_holder", "payment_instructions", "topup_presets",
+        ])} className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label htmlFor="set-cardNumber" className="block text-sm text-gray-600 mb-1">{t("settings.cardNumber")}</label>
             <input id="set-cardNumber"
@@ -1137,7 +1144,7 @@ export default function Settings() {
           <h3 className="font-bold text-gray-700">{t("settings.growthTitle")}</h3>
         </div>
         <p className="text-xs text-gray-400 mb-4">{t("settings.growthHint")}</p>
-        <form onSubmit={submitPayment} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <form onSubmit={(e) => submitPayment(e, ["support_contact_text"])} className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="md:col-span-2">
             <label htmlFor="set-supportText" className="block text-sm text-gray-600 mb-1">{t("settings.supportText")}</label>
             <textarea id="set-supportText"

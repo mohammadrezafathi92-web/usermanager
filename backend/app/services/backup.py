@@ -435,12 +435,9 @@ def send_backup_to_telegram(path: Path) -> tuple[int, int]:
 # Backups larger than Telegram allows a bot to upload (50MB) are sent as
 # several plain byte slices of the same file. Nothing is re-compressed or
 # re-encoded: joining the slices in order gives back the exact backup file.
-# 19MB, not "just under 50": on the first real over-limit backup
-# (2026-10-04) the 45MB first piece never arrived and only the small last
-# piece did - a large upload through a Telegram-API proxy within one fixed
-# timeout is exactly what fails. Smaller pieces, a timeout that grows with
-# the piece, and a few attempts each.
-TELEGRAM_PART_BYTES = 19 * 1024 * 1024
+# 49 MiB keeps large backups in fewer messages, below the 50 MiB upload
+# limit. Upload timeouts still grow with each piece and failed sends retry.
+TELEGRAM_PART_BYTES = 49 * 1024 * 1024
 SEND_ATTEMPTS = 3
 
 

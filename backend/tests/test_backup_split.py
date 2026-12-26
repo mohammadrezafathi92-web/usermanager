@@ -55,10 +55,27 @@ check("2500 bytes in 1000-byte slices: three parts, named in order",
       ([p.name for p in parts], [p.stat().st_size for p in parts]),
       ([f"{big.name}.part01of03", f"{big.name}.part02of03", f"{big.name}.part03of03"], [1000, 1000, 500]))
 check("an exact multiple makes no empty last part", len(backup.split_for_telegram(big, part_bytes=1250)), 2)
-check("pieces are well under Telegram's 50MB (a 45MB piece did not get through a proxy in production)",
-      backup.TELEGRAM_PART_BYTES <= 20 * 1024 * 1024, True)
-check("the upload timeout grows with the piece: 90s base, a 19MB piece gets over six minutes",
-      (backup._send_timeout(0), backup._send_timeout(19 * 1024 * 1024) > 360), (90.0, True))
+check("default pieces are 49 MiB, below the Telegram upload limit",
+      (backup.TELEGRAM_PART_BYTES, backup.TELEGRAM_PART_BYTES < 50 * 1024 * 1024),
+      (49 * 1024 * 1024, True))
+check("the upload timeout grows with the piece: 90s base, a 49 MiB piece gets 825 seconds",
+      (backup._send_timeout(0), backup._send_timeout(49 * 1024 * 1024)), (90.0, 825.0))
+with tempfile.TemporaryDirectory() as boundary_dir:
+    boundary = Path(boundary_dir) / "boundary.db.gz"
+    with boundary.open("wb") as stream:
+        stream.truncate(49 * 1024 * 1024)
+    check("a 49 MiB backup stays one file with default settings", backup.split_for_telegram(boundary), [boundary])
+    with boundary.open("ab") as stream:
+        stream.write(b"x")
+    default_parts = backup.split_for_telegram(boundary)
+    check("one byte over 49 MiB produces two pieces with no oversized upload",
+          [p.stat().st_size for p in default_parts], [49 * 1024 * 1024, 1])
+    import hashlib
+    with boundary.open("rb") as stream:
+        original_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    check("default-sized parts restore the exact original bytes",
+          hashlib.sha256(backup.join_parts([(p.name, p.read_bytes()) for p in default_parts])).hexdigest(),
+          original_digest)
 
 print("--- joining ---")
 uploads = [(p.name, p.read_bytes()) for p in parts]
